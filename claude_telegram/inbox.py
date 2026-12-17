@@ -32,8 +32,12 @@ class Inbox:
             os.chmod(self.data_dir, 0o700)
         except OSError:
             pass  # exotic filesystem; the messages are still not world-readable by intent
-        self.inbox_path.touch(mode=0o600, exist_ok=True)
-        self.claimed_path.touch(mode=0o600, exist_ok=True)
+        for path in (self.inbox_path, self.claimed_path):
+            path.touch(mode=0o600, exist_ok=True)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
 
     def _locked_claimed(self):
         self._ensure_dir()

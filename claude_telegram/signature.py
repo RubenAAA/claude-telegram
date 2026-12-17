@@ -48,15 +48,30 @@ def signed(text: str, fallback: str | None = None) -> str:
     return text + origin(fallback)
 
 
+def _utf16_len(text: str) -> int:
+    """Telegram counts UTF-16 code units, not code points (an emoji is 2)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def split_text(text: str, room: int) -> list[str]:
-    """Split on newlines, then spaces, then hard cuts. Every part fits ``room``."""
+    """Split on newlines, then spaces, then hard cuts. Every part fits ``room``.
+
+    ``room`` is measured in UTF-16 code units, the unit Telegram enforces.
+    """
     parts = []
-    while len(text) > room:
-        cut = text.rfind("\n", 0, room)
+    while _utf16_len(text) > room:
+        low, high = 1, len(text)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if _utf16_len(text[:middle]) <= room:
+                low = middle
+            else:
+                high = middle - 1
+        cut = text.rfind("\n", 0, low)
         if cut <= 0:
-            cut = text.rfind(" ", 0, room)
+            cut = text.rfind(" ", 0, low)
         if cut <= 0:
-            cut = room
+            cut = low
         parts.append(text[:cut])
         text = text[cut:].lstrip("\n")
     parts.append(text)

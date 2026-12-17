@@ -12,9 +12,21 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import state
 from .inbox import Inbox
 
 CHECK_EVERY = 600
+
+
+def _cursor(state_path: Path) -> dict | None:
+    """The saved cursor, or None when missing or unreadable (start fresh)."""
+    try:
+        seen = json.loads(state.read(state_path))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(seen, dict) or not isinstance(seen.get("desde"), (int, float)):
+        return None
+    return {"desde": seen["desde"], "ids": seen.get("ids") or []}
 
 
 def _gh(*args: str) -> str:
@@ -46,10 +58,10 @@ def _already_seen(inbox: Inbox, body: str, url: str) -> bool:
 def check(repo: str, state_path: Path, inbox: Inbox) -> None:
     """Fetch comments by other people on issues/PRs updated since the last check."""
     started = time.time()
-    if not state_path.exists():
-        state_path.write_text(json.dumps({"desde": started, "ids": []}))
+    seen = _cursor(state_path)
+    if seen is None:
+        state.write(state_path, json.dumps({"desde": started, "ids": []}))
         return
-    seen = json.loads(state_path.read_text())
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen["desde"] - 120))
     me = _gh("api", "user", "--jq", ".login").strip()
     numbers = _gh("api", "-X", "GET", "search/issues", "-f", f"q=repo:{repo} involves:{me} updated:>={since}",
@@ -78,4 +90,4 @@ def check(repo: str, state_path: Path, inbox: Inbox) -> None:
                          + f"\n{comment['html_url']}",
             })
             print(f"inbox: github #{number} {author['login']}: {body[:60]!r}", flush=True)
-    state_path.write_text(json.dumps({"desde": started, "ids": sorted(ids)[-1000:]}))
+    state.write(state_path, json.dumps({"desde": started, "ids": sorted(ids)[-1000:]}))

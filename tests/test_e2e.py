@@ -232,6 +232,19 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(github_mirror._already_seen(inbox, body, "https://github.com/o/r/issues/1"))
         self.assertFalse(github_mirror._already_seen(inbox, "ok", "https://github.com/o/r/issues/2"))
 
+    def test_corrupt_github_cursor_starts_fresh(self):
+        self.data.mkdir(parents=True)
+        state_path = self.data / "github_visto"
+        state_path.write_text("not json")
+        github_mirror.check("owner/repo", state_path, Inbox(self.data))
+        self.assertIn("desde", json.loads(state_path.read_text()))
+
+    def test_chunks_count_utf16_units(self):
+        chunks = signed_chunks("😀" * 3000)
+        self.assertGreater(len(chunks), 1)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk.encode("utf-16-le")) // 2, 4096)
+
 
 if __name__ == "__main__":
     unittest.main()
