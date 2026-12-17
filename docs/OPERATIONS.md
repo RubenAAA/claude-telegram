@@ -79,6 +79,49 @@ tg-optimizer status
 journalctl --user -u tg-optimizer -f
 ```
 
+## Several bots on one machine
+
+A bot is a token plus a state directory. Run one instance per bot and keep
+them apart:
+
+```
+~/.config/telegram-optimizer/optimizer/env     TG_TOKEN, TG_OWNER_ID, TG_CHAT_ID
+~/.config/telegram-optimizer/ops/env
+~/.local/share/telegram-optimizer/optimizer/   inbox, offset, learned chat
+~/.local/share/telegram-optimizer/ops/
+```
+
+Point a command or a service at one instance:
+
+```sh
+TG_CONFIG=~/.config/telegram-optimizer/ops/env \
+TG_DATA_DIR=~/.local/share/telegram-optimizer/ops \
+tg-optimizer status
+```
+
+or in a unit:
+
+```ini
+[Service]
+Environment=TG_CONFIG=%h/.config/telegram-optimizer/ops/env
+Environment=TG_DATA_DIR=%h/.local/share/telegram-optimizer/ops
+ExecStart=%h/.local/bin/tg-optimizer poll
+```
+
+Rules:
+
+- One collector per token. Two `poll` processes for one bot answer 409
+  Conflict, wherever they run.
+- Never share a state directory between bots: inboxes and cursors would mix,
+  and a session could claim a message meant for another bot.
+- One bot per group, normally. Two bots in one group both store every
+  message, so two sessions may answer the same thing.
+- A send-only bot (alerts, notifications) needs no `poll` and no inbox: just
+  `send`/`dm` with its own `TG_CONFIG`.
+- Give each bot a distinct name and `TG_FIRMA`, so the chat shows which one
+  wrote.
+- A session should have one instance in its environment: the one it answers.
+
 ## Deployed copies
 
 The same pieces can exist outside this repo: an installed CLI, an old copy of the script in `~/.local/bin`, another project's import of the package. This repo is canonical. When a copy disagrees, update the copy from here, not the other way around. Machine-specific values (bot tokens, owner ids, group ids) belong in the env file, never in this repo.
