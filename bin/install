@@ -1,0 +1,91 @@
+#!/bin/bash
+# Install claude-telegram and migrate a machine that ran the old single-file
+# tg-optimizer.
+#
+#   bin/install [--start] [--gh-repo OWNER/REPO] [--owner-name NAME] [--firma TEXT]
+#
+#   --start        enable and start the collector when done
+#   --gh-repo      keep the GitHub mirror working after migration
+#   --owner-name   name used in the text the model reads (TG_OWNER_NAME)
+#   --firma        header name on group messages (TG_FIRMA)
+#
+# It installs the package, backs up an old tg-optimizer, creates the env file
+# if missing (mode 600), appends the optional settings above when absent, and
+# installs the systemd user unit. It never reads or prints your bot token.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+CONF_DIR="$HOME/.config/telegram-optimizer"
+CONF="$CONF_DIR/env"
+BIN_DIR="$HOME/.local/bin"
+START=0
+GH_REPO=""
+OWNER_NAME=""
+FIRMA=""
+
+usage() {
+  sed -n '2,15p' "$0"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --start) START=1 ;;
+    --gh-repo) GH_REPO=${2:?--gh-repo needs OWNER/REPO}; shift ;;
+    --owner-name) OWNER_NAME=${2:?--owner-name needs a value}; shift ;;
+    --firma) FIRMA=${2:?--firma needs a value}; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+say() { printf '%s\n' "$*"; }
+
+# 1. Package. The console script goes to ~/.local/bin with uv tool and pipx.
+if command -v uv >/dev/null; then
+  if [ -f "$BIN_DIR/tg-optimizer" ] && [ ! -L "$BIN_DIR/tg-optimizer" ]; then
+    backup="$BIN_DIR/tg-optimizer.bak-$(date +%Y%m%d%H%M%S)"
+    mv "$BIN_DIR/tg-optimizer" "$backup"
+    say "old tg-optimizer script backed up to $backup"
+  fi
+  uv tool install --editable "$REPO" --force
+else
+  python3 -m pip install --user -e "$REPO"
+fi
+
+# 2. Env file. Never overwritten, never printed.
+mkdir -p "$CONF_DIR"
+chmod 700 "$CONF_DIR"
+if [ ! -f "$CONF" ]; then
+  cp "$REPO/examples/env.example" "$CONF"
+  say "created $CONF - edit it: TG_TOKEN and TG_OWNER_ID are required"
+fi
+chmod 600 "$CONF"
+for pair in "TG_GH_REPO:$GH_REPO" "TG_OWNER_NAME:$OWNER_NAME" "TG_FIRMA:$FIRMA"; do
+  key=${pair%%:*}
+  value=${pair#*:}
+  [ -n "$value" ] || continue
+  if grep -q "^$key=" "$CONF"; then
+    say "$key already set in $CONF, left as is"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$CONF"
+    say "added $key to $CONF"
+  fi
+done
+
+# 3. Unit, and stop any old collector before a new one can start.
+mkdir -p "$HOME/.config/systemd/user"
+cp "$REPO/systemd/tg-optimizer.service" "$HOME/.config/systemd/user/tg-optimizer.service"
+systemctl --user daemon-reload
+say "systemd user unit installed"
+if systemctl --user is-active --quiet tg-optimizer; then
+  systemctl --user stop tg-optimizer
+  say "stopped the running collector (Telegram allows one reader per bot)"
+fi
+
+if [ "$START" = 1 ]; then
+  systemctl --user enable --now tg-optimizer
+  say "collector started"
+else
+  say "next: edit $CONF, then: systemctl --user enable --now tg-optimizer"
+fi

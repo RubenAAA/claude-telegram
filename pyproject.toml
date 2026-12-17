@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-telegram"
+version = "0.1.0"
+description = "Telegram bridge and origin signature for Claude Code agents"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["claude", "telegram", "agents"]
+
+[project.scripts]
+tg-optimizer = "claude_telegram.cli:main"
+
+[tool.setuptools]
+packages = ["claude_telegram"]

@@ -1,0 +1,12 @@
+[Unit]
+Description=Telegram group -> Claude session inbox
+After=network-online.target
+
+[Service]
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/bin/tg-optimizer poll
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
