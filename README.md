@@ -89,3 +89,7 @@ network, no token.
 - `docs/CONVENTIONS.md` - the "code writes the fixed parts" rule and the signature spec
 - `docs/OPERATIONS.md` - install, systemd, troubleshooting
 - `docs/OSS-RESEARCH.md` - what exists already and what is worth borrowing
+
+## License
+
+MIT - see `LICENSE`.
