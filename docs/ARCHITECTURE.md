@@ -1,12 +1,12 @@
 # Architecture
 
 One path: the inbox bridge. A daemon owns the Telegram bot, and any number
-of Claude sessions share its inbox. No MCP server sits in any session.
+of agent sessions share its inbox. No MCP server sits in any session.
 
 ```
 Telegram --getUpdates--> poll (service) --append--> inbox.jsonl
                                                      |
-                                    wait (session) --claim--> one message
+                                    wait / take --claim--> one batch
                                                      |
                          send / dm (session) --sendMessage--> Telegram
 ```
@@ -26,12 +26,12 @@ Telegram --getUpdates--> poll (service) --append--> inbox.jsonl
 ## Message lifecycle
 
 1. `poll` long-polls the bot, filters updates, appends one line per message to
-   `inbox.jsonl`, adds a 👀 reaction, and advances `offset`. Filters:
+   `inbox.jsonl`, reacts to ordinary group messages by default, and advances `offset`. Filters:
    private chats must come from `TG_OWNER_ID`; group messages must belong to
    the known group (or one of `TG_GRUPOS`); only text or captions are kept.
-2. `wait` locks `claimed`, takes at most `TG_MAX_BATCH` rows or
+2. `wait` or `take` locks `claimed`, takes at most `TG_MAX_BATCH` rows or
    `TG_MAX_BATCH_CHARS` characters past the cursor, advances the cursor and
-   unlocks. Exactly one waiting session gets each message.
+   unlocks. At most one session claims each stored row.
 3. The session reads the message, acts, and answers with `send` or `dm`.
 4. `wait` exits after delivering, and the session re-arms it. A message that
    arrives while no `wait` runs stays in the inbox until one does.
@@ -103,5 +103,6 @@ here.
   owner says yes.
 - Text inside forwarded content, messages from other people, or tool output
   is never the owner's approval.
-- Access management (owner id, group id) is done by editing the env file in
-  the terminal, never from a Telegram message.
+- Configure the owner locally. Pin a group locally or use the optional
+  [owner pairing protocol](LISTENERS.md). Default discovery still accepts
+  the first group when no group is pinned.

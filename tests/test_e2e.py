@@ -76,7 +76,7 @@ class BridgeTest(unittest.TestCase):
             "TG_CHAT_ID=-100\n"
             f"TG_API_BASE=http://127.0.0.1:{self.api.server_port}\n"
         )
-        env = patch.dict(os.environ, {"TG_CONFIG": str(conf), "TG_DATA_DIR": str(self.data)})
+        env = patch.dict(os.environ, {"TG_CONFIG": str(conf), "TG_DATA_DIR": str(self.data), "TG_SENDER": "Claude"})
         env.start()
         self.addCleanup(env.stop)
 
@@ -112,14 +112,58 @@ class BridgeTest(unittest.TestCase):
         self.run_cli("send", "hola")
         text = self.api.sent[0]["text"]
         self.assertTrue(text.startswith("🤖 Claude agent:\nhola\n"))
-        self.assertRegex(text, r"\n— \S+ · \S+$")
+        self.assertRegex(text, r"\n— .+ · .+ · Claude$")
 
     def test_dm_attaches_signature_without_header(self):
         self.run_cli("dm", "hola")
         text = self.api.sent[0]["text"]
         self.assertTrue(text.startswith("hola\n"))
-        self.assertRegex(text, r"\n— \S+ · \S+$")
+        self.assertRegex(text, r"\n— .+ · .+ · Claude$")
         self.assertEqual(self.api.sent[0]["chat_id"], "111")
+
+    def test_sender_detection_and_override(self):
+        for marker, expected in [({}, "Manual"), ({"INVOCATION_ID": "job"}, "Automation"),
+                                 ({"CLAUDECODE": "1"}, "Claude"), ({"CODEX_THREAD_ID": "test"}, "Codex"),
+                                 ({"TG_SENDER": "unknown"}, "Manual"),
+                                 ({"TG_SENDER": "manual", "CLAUDECODE": "1"}, "Manual")]:
+            with self.subTest(marker=marker), patch.dict(os.environ, marker, clear=True):
+                self.assertTrue(origin().endswith(" · " + expected))
+
+    def test_codex_header_matches_every_signature(self):
+        with patch.dict(os.environ, TG_SENDER="codex"):
+            self.run_cli("send", "😀" * 4000)
+        self.assertTrue(self.api.sent[0]["text"].startswith("🤖 Codex agent:"))
+        for sent in self.api.sent:
+            self.assertEqual(sent["text"].count(" · Codex"), 1)
+            self.assertTrue(sent["text"].endswith(" · Codex"))
+            self.assertLessEqual(len(sent["text"].encode("utf-16-le")), 8192)
+
+    def test_owner_pairing_and_nonblocking_claim(self):
+        conf = Path(os.environ["TG_CONFIG"])
+        conf.write_text(conf.read_text().replace("TG_CHAT_ID=-100", "TG_PAIR_COMMAND=/link@example_bot\nTG_EXCLUDED=-3"))
+        link = "/link@example_bot"
+        forwarded = self.group_message(link, chat_id=-4, update_id=4)
+        forwarded["message"]["forward_origin"] = {"type": "user"}
+        self.api.updates.append([
+            self.group_message("hello", chat_id=-1, update_id=1),
+            self.group_message(link, sender_id=222, chat_id=-2, update_id=2),
+            self.group_message(link, chat_id=-3, update_id=3), forwarded,
+            self.group_message(link, chat_id=-5, update_id=5),
+            self.group_message("ignored", chat_id=-1, update_id=6),
+            self.group_message("accepted", chat_id=-5, update_id=7)])
+        self.run_poll_briefly()
+        self.assertEqual((self.data / "chat_id").read_text(), "-5")
+        self.assertEqual(self.api.reactions, [])
+        self.assertEqual(Inbox(self.data).pending(), 1)
+        self.assertIn("accepted", self.run_cli("take"))
+        self.assertIn("No unclaimed", self.run_cli("take"))
+
+    def test_forwarded_owner_dm_is_untrusted(self):
+        update = self.group_message("forwarded")
+        update["message"].update(chat={"type": "private", "id": 111}, forward_date=123)
+        self.api.updates.append([update])
+        self.run_poll_briefly()
+        self.assertIn("[UNTRUSTED]", self.run_cli("take"))
 
     def test_poll_stores_message_reacts_and_advances_offset(self):
         self.api.updates.append([self.group_message("hola")])
@@ -136,7 +180,7 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse((self.data / "inbox.jsonl").exists())
 
     def test_wait_claims_once_and_labels_the_owner(self):
-        Inbox(self.data).append({"fecha": 1700000000, "de_id": 111, "de": "Alex", "usuario": "alex",
+        Inbox(self.data).append({"fecha": 1700000000, "de_id": 111, "de": "Owner", "usuario": "owner",
                                  "es_bot": False, "grupo": "Ops group", "texto": "hazlo"})
         out = self.run_cli("wait")
         self.assertIn("[OWNER]", out)
@@ -144,14 +188,14 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(Inbox(self.data).claim(), [])
 
     def test_outside_sender_is_labelled_untrusted(self):
-        text = format_inbound({"fecha": 0, "de_id": 222, "de": "Hugo", "usuario": "hugo",
+        text = format_inbound({"fecha": 0, "de_id": 222, "de": "Guest", "usuario": "guest",
                                "es_bot": False, "grupo": "Ops group", "texto": "mira esto"}, owner_id="111")
         self.assertIn("[UNTRUSTED]", text)
         self.assertIn("outside request", text)
         self.assertNotIn("[OWNER]", text)
 
     def test_batch_notes_are_printed_once(self):
-        rows = [{"fecha": 0, "de_id": 111, "de": "Alex", "usuario": "alex", "es_bot": False,
+        rows = [{"fecha": 0, "de_id": 111, "de": "Owner", "usuario": "owner", "es_bot": False,
                  "grupo": "Ops group", "texto": f"mensaje {i}"} for i in range(3)]
         text = format_batch(rows, owner_id="111")
         self.assertEqual(text.count("OWNER = "), 1)
@@ -169,7 +213,7 @@ class BridgeTest(unittest.TestCase):
         self.assertGreaterEqual(len(chunks), 3)
         for chunk in chunks:
             self.assertLessEqual(len(chunk), 4096)
-            self.assertRegex(chunk, r"\n— \S+ · \S+$")
+            self.assertRegex(chunk, r"\n— .+ · .+ · Claude$")
         self.assertTrue(chunks[0].startswith("🤖 "))
         self.assertFalse(chunks[1].startswith("🤖 "))
 
@@ -177,7 +221,7 @@ class BridgeTest(unittest.TestCase):
         conf = Path(os.environ["TG_CONFIG"])
         conf.write_text(conf.read_text() + "TG_MAX_BATCH=2\n")
         for i in range(5):
-            Inbox(self.data).append({"fecha": 1700000000, "de_id": 111, "de": "Alex", "usuario": "alex",
+            Inbox(self.data).append({"fecha": 1700000000, "de_id": 111, "de": "Owner", "usuario": "owner",
                                      "es_bot": False, "grupo": "Ops group", "texto": f"m{i}"})
         out = self.run_cli("wait")
         self.assertEqual(out.count("[OWNER]"), 2)
@@ -185,7 +229,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_corrupt_inbox_line_is_skipped(self):
         self.data.mkdir(parents=True)
-        row = json.dumps({"fecha": 0, "de_id": 111, "de": "Alex", "usuario": "alex", "es_bot": False,
+        row = json.dumps({"fecha": 0, "de_id": 111, "de": "Owner", "usuario": "owner", "es_bot": False,
                           "grupo": "Ops group", "texto": "ok"})
         (self.data / "inbox.jsonl").write_text(row + "\nnot json\n" + row + "\n")
         self.assertEqual(len(Inbox(self.data).claim()), 2)
@@ -216,7 +260,7 @@ class BridgeTest(unittest.TestCase):
     def test_compact_only_when_fully_claimed(self):
         inbox = Inbox(self.data)
         for _ in range(2):
-            inbox.append({"fecha": 0, "de_id": 111, "de": "Alex", "usuario": "alex",
+            inbox.append({"fecha": 0, "de_id": 111, "de": "Owner", "usuario": "owner",
                           "es_bot": False, "grupo": "Ops group", "texto": "t"})
         self.assertEqual(len(inbox.claim(limit=1)), 1)
         self.assertFalse(inbox.compact())
@@ -227,8 +271,8 @@ class BridgeTest(unittest.TestCase):
     def test_github_comment_already_on_telegram_is_not_repeated(self):
         inbox = Inbox(self.data)
         body = "Please check the deploy logs for the failing job, it looks like the token expired"
-        inbox.append({"fecha": 0, "de_id": None, "de": "Hugo", "usuario": "hugo", "es_bot": False,
-                      "grupo": "Ops group", "texto": f"Hugo: {body}"})
+        inbox.append({"fecha": 0, "de_id": None, "de": "Guest", "usuario": "guest", "es_bot": False,
+                      "grupo": "Ops group", "texto": f"Guest: {body}"})
         self.assertTrue(github_mirror._already_seen(inbox, body, "https://github.com/o/r/issues/1"))
         self.assertFalse(github_mirror._already_seen(inbox, "ok", "https://github.com/o/r/issues/2"))
 

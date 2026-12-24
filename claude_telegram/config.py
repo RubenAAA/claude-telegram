@@ -14,7 +14,9 @@ Keys in the env file:
     TG_OWNER_ID        numeric Telegram user id of the owner (required)
     TG_CHAT_ID         group chat id (optional; poll learns it)
     TG_GRUPOS          extra groups as name=id,name=id
-    TG_FIRMA           header name shown on group messages
+    TG_PAIR_COMMAND    opt in to owner pairing, e.g. /link@example_bot
+    TG_EXCLUDED        comma-separated group ids to reject during pairing
+    TG_FIRMA           group header, optionally containing {sender}
     TG_OWNER_NAME      how the owner is called in messages to the model
     TG_GH_REPO         optional owner/repo whose comments mirror into the inbox
     TG_API_BASE        Bot API base URL (default https://api.telegram.org)
@@ -75,6 +77,8 @@ class Config:
     quiet_notes: bool
     conf_path: Path
     data_dir: Path
+    pair_command: str | None = None
+    excluded: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, environ: dict[str, str] | None = None) -> "Config":
@@ -88,10 +92,14 @@ class Config:
         if not owner:
             raise ConfigError(f"TG_OWNER_ID is not set in {conf_path}")
         grupos = [part.split("=", 1) for part in values.get("TG_GRUPOS", "").split(",") if "=" in part]
+        command = values.get("TG_PAIR_COMMAND")
+        if command is not None and (not command.startswith("/") or "@" not in command or grupos):
+            raise ConfigError("TG_PAIR_COMMAND requires /command@bot and no TG_GRUPOS")
+        excluded = tuple(x.strip() for x in values.get("TG_EXCLUDED", "").split(",") if x.strip())
         return cls(
             token=token,
             owner_id=owner,
-            firma=values.get("TG_FIRMA", "Claude agent"),
+            firma=values.get("TG_FIRMA", "{sender} agent"),
             owner_name=values.get("TG_OWNER_NAME", "the owner"),
             grupos={name.strip(): chat.strip() for name, chat in grupos},
             api_base=(values.get("TG_API_BASE") or DEFAULT_API).rstrip("/"),
@@ -102,6 +110,8 @@ class Config:
             quiet_notes=values.get("TG_QUIET_NOTES") == "1",
             conf_path=conf_path,
             data_dir=data_dir,
+            pair_command=command,
+            excluded=excluded,
         )
 
     def chat_id(self) -> str | None:

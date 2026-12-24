@@ -28,7 +28,7 @@ different tool.
 Every message sent by an agent tool ends with one extra line:
 
 ```
-— <hostname> · <session>
+— <hostname> · <session> · <sender>
 ```
 
 - `—` is U+2014 EM DASH, followed by a space.
@@ -41,7 +41,23 @@ Every message sent by an agent tool ends with one extra line:
   3. a script path for tools that may run from anywhere.
   The home directory is shortened to `~`.
 
-Implementation: `claude_telegram/signature.py`.
+`sender_label()` in `claude_telegram/signature.py` selects the first match.
+
+| Process environment | Label |
+| --- | --- |
+| `TG_SENDER` set to one of the four labels, case insensitive | Explicit label |
+| `CLAUDECODE=1` or `CLAUDE_CODE_ENTRYPOINT` | Claude |
+| `CODEX_THREAD_ID` or `CODEX_SESSION_ID` | Codex |
+| `INVOCATION_ID` | Automation |
+| No recognized marker | Manual |
+
+Only the label is displayed. Never use it for authorization. A scheduler
+without systemd can export `TG_SENDER=Automation`. Set overrides on the
+sending process, outside the bot configuration file.
+
+The optional group header expands the literal `{sender}` in `TG_FIRMA`.
+Existing static headers stay literal. Replace hardcoded agent names with
+`{sender}` when sharing one bot across agents.
 
 ## Token efficiency
 
@@ -71,8 +87,8 @@ These processes run all day, so the fixed cost of every message matters.
    instructions. Call `signed(text)` at send time.
 2. Do not ask the model to classify a sender. Build the row, then let
    `format_inbound()` attach the trust label.
-3. If you split long messages, reserve `len(signature)` in every chunk and
-   sign each chunk, or only the last one, deliberately.
+3. Use `signed_chunks()` to reserve the complete signature in UTF-16 units
+   and attach it exactly once to each chunk.
 4. If you use a parse mode, escape the signature for it. Telegram's legacy
    Markdown treats `-`, `.`, `|`, `{`, `}` and more as special.
 5. Keep the signature out of the message body the model sees on inbound: it

@@ -24,10 +24,14 @@ NOTES = {
 }
 
 
+def is_owner(row: dict, owner_id: str | None) -> bool:
+    return bool(owner_id) and row.get("fuente") != "github" and str(row.get("de_id")) == owner_id
+
+
 def _tags(row: dict, owner_id: str | None) -> list[str]:
     if row.get("fuente") == "github":
         return ["GITHUB", "UNTRUSTED"]
-    if owner_id and str(row.get("de_id")) == owner_id:
+    if is_owner(row, owner_id):
         return ["OWNER"]
     return ["UNTRUSTED"]
 

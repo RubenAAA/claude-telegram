@@ -1,9 +1,10 @@
-"""tg-optimizer: bridge between a Telegram group and Claude sessions.
+"""tg-optimizer: bridge between a Telegram group and agent sessions.
 
   tg-optimizer send [--grupo NAME] "text"   post to a group as the bot (default: the first group learned)
   tg-optimizer dm "text"     write to the owner in the private chat with the bot
   tg-optimizer poll          long-poll Telegram, append group messages to the inbox (run as a service)
   tg-optimizer wait          block until an unclaimed message arrives, claim it, print it, exit
+  tg-optimizer take          claim one batch without waiting
   tg-optimizer status        show chat, inbox size and claim cursor
   tg-optimizer compact       truncate the inbox once everything is claimed
 
@@ -24,8 +25,9 @@ from .api import TelegramAPI
 from .config import Config, ConfigError
 from .github_mirror import CHECK_EVERY, check as check_github
 from .inbox import Inbox
-from .signature import signed_chunks
-from .trust import MORE, REARM, format_batch
+from .routing import Pairing, accepts
+from .signature import sender_label, signed_chunks
+from .trust import MORE, REARM, format_batch, is_owner
 
 HEARTBEAT_STALE = 600
 
@@ -35,27 +37,33 @@ def send(text: str, grupo: str | None = None) -> None:
     chat = cfg.grupos.get(grupo) if grupo else cfg.chat_id()
     if grupo and not chat:
         raise SystemExit(f"unknown group {grupo!r}; known: {', '.join(cfg.grupos)}")
+    if cfg.pair_command and (not chat or chat in cfg.excluded):
+        raise SystemExit("No eligible group linked for this bot")
     if not chat:
         raise SystemExit("no group chat known yet: post or @mention the bot in the group while `poll` runs")
-    api = TelegramAPI(cfg.token, cfg.api_base)
-    for chunk in signed_chunks(f"🤖 {cfg.firma}:\n{text}"):
-        print(f"sent message {api.send_with_retry(chat_id=chat, text=chunk)['message_id']}")
+    header = cfg.firma.replace("{sender}", sender_label())
+    _deliver(cfg, chat, f"🤖 {header}:\n{text}")
 
 
 def dm(text: str) -> None:
     cfg = Config.load()
+    _deliver(cfg, cfg.owner_id, text)
+
+
+def _deliver(cfg: Config, chat: str, text: str) -> None:
     api = TelegramAPI(cfg.token, cfg.api_base)
     for chunk in signed_chunks(text):
-        print(f"sent message {api.send_with_retry(chat_id=cfg.owner_id, text=chunk)['message_id']}")
+        print(f"sent message {api.send_with_retry(chat_id=chat, text=chunk)['message_id']}")
 
 
 def poll(stop: threading.Event | None = None) -> None:
     """Collect messages until asked to stop (or forever with no stop event)."""
     cfg = Config.load()
+    pairing = Pairing(cfg.pair_command, cfg.excluded) if cfg.pair_command else None
     data = cfg.data_dir
     api = TelegramAPI(cfg.token, cfg.api_base)
     inbox = Inbox(data)
-    offset_path, chat_path, title_path = data / "offset", data / "chat_id", data / "chat_title"
+    offset_path = data / "offset"
     heartbeat_path, github_state = data / "latido", data / "github_visto"
     offset = state.read_int(offset_path)
     next_github = 0.0
@@ -69,7 +77,7 @@ def poll(stop: threading.Event | None = None) -> None:
         try:
             updates = api.get_updates(offset)
         except Exception as error:
-            print(f"poll error: {error}", file=sys.stderr, flush=True)
+            print(f"poll error: {type(error).__name__}", file=sys.stderr, flush=True)
             time.sleep(10)
             continue
         state.write(heartbeat_path, str(int(time.time())))
@@ -78,38 +86,17 @@ def poll(stop: threading.Event | None = None) -> None:
             message = (update.get("message") or update.get("edited_message") or update.get("channel_post")
                        or update.get("my_chat_member") or {})
             chat, sender = message.get("chat", {}), message.get("from", {})
-            if chat.get("type") == "private":
-                if str(sender.get("id")) != cfg.owner_id:
-                    print(f"skipped update {update['update_id']}: private chat from id "
-                          f"{sender.get('id')} @{sender.get('username')}", flush=True)
-                    continue
-            elif chat.get("type") not in ("group", "supergroup", "channel"):
-                print(f"skipped update {update['update_id']}: "
-                      f"{sorted(key for key in update if key != 'update_id')} chat_type={chat.get('type')}", flush=True)
+            if not accepts(cfg, update, message, pairing):
                 continue
-            known = cfg.chat_id() if chat.get("type") != "private" else str(chat["id"])
-            if not known:
-                state.write(chat_path, str(chat["id"]))
-                state.write(title_path, chat.get("title") or "")
-                known = str(chat["id"])
-                print(f"learned group {chat.get('title')!r} = {known}", flush=True)
-            if message.get("migrate_to_chat_id"):
-                state.write(chat_path, str(message["migrate_to_chat_id"]))
-                print(f"group moved to supergroup {message['migrate_to_chat_id']}", flush=True)
-                continue
-            if str(chat["id"]) != known and str(chat["id"]) in cfg.grupos.values():
-                known = str(chat["id"])
-            if str(chat["id"]) != known:
-                print(f"skipped update {update['update_id']}: other chat {chat.get('title')!r} "
-                      f"{chat['id']}", flush=True)
-                continue
-            if "text" not in message and "caption" not in message:
+            if not (message.get("text") or message.get("caption")):
                 print(f"skipped update {update['update_id']}: no text", flush=True)
                 continue
             row = {
                 "update_id": update["update_id"],
                 "fecha": message.get("date"),
-                "de_id": sender.get("id"),
+                "de_id": None if any(key in message for key in (
+                    "forward_origin", "forward_date", "sender_chat")) else sender.get("id"),
+                "chat_type": chat.get("type"),
                 "de": " ".join(x for x in (sender.get("first_name"), sender.get("last_name")) if x),
                 "usuario": sender.get("username"),
                 "es_bot": sender.get("is_bot"),
@@ -118,37 +105,47 @@ def poll(stop: threading.Event | None = None) -> None:
                 "message_id": message.get("message_id"),
             }
             inbox.append(row)
-            if chat.get("type") != "private" and message.get("message_id"):
+            if pairing is None and chat.get("type") != "private" and message.get("message_id"):
                 try:
                     api.react(chat["id"], message["message_id"])
                 except Exception as error:
-                    print(f"reaction failed on {chat['id']}/{message['message_id']}: {error}",
+                    print(f"reaction failed: {type(error).__name__}",
                           file=sys.stderr, flush=True)
-            print(f"inbox: {row['de']}: {row['texto'][:80]}", flush=True)
+            print(f"stored update {update['update_id']}", flush=True)
         state.write(offset_path, str(offset))
 
 
-def wait() -> None:
+def wait(*, once: bool = False, tool: str = "tg-optimizer", records: bool = False) -> None:
     """Block until messages are waiting, print one bounded batch, return."""
     cfg = Config.load()
     inbox = Inbox(cfg.data_dir)
     heartbeat_path, warned_path = cfg.data_dir / "latido", cfg.data_dir / "latido_avisado"
     while True:
         heartbeat = state.read(heartbeat_path)
-        if (heartbeat.isdigit() and time.time() - int(heartbeat) > HEARTBEAT_STALE
+        if (not once and heartbeat.isdigit() and time.time() - int(heartbeat) > HEARTBEAT_STALE
                 and state.read(warned_path) != heartbeat):
             state.write(warned_path, heartbeat)
-            print(f"tg-optimizer: the collector has not reached Telegram since "
+            print(f"{tool}: the collector has not reached Telegram since "
                   f"{time.strftime('%H:%M', time.localtime(int(heartbeat)))}. "
-                  f"Check `systemctl --user status tg-optimizer` and `journalctl --user -u tg-optimizer`, "
-                  f"tell {cfg.owner_name}, then re-arm: run `tg-optimizer wait` in the background.")
+                  f"Check `systemctl --user status {tool}` and `journalctl --user -u {tool}`, "
+                  f"tell {cfg.owner_name}, then re-arm: run `{tool} wait` in the background.")
             return
         rows = inbox.claim(cfg.max_batch, cfg.max_batch_chars)
         if rows:
-            print(format_batch(rows, cfg.owner_id, cfg.owner_name, quiet=cfg.quiet_notes))
+            if records:
+                for row in rows:
+                    tag = "OWNER" if is_owner(row, cfg.owner_id) else "UNTRUSTED"
+                    print(f"[{tag}]", json.dumps(row, ensure_ascii=False))
+                print(f"Outside requests need owner approval. Use {tool} dm for private replies.")
+            else:
+                print(format_batch(rows, cfg.owner_id, cfg.owner_name, tool=tool, quiet=cfg.quiet_notes))
             if (pending := inbox.pending()):
-                print(MORE.format(count=pending))
-            print(REARM.format(tool="tg-optimizer"))
+                print(MORE.format(count=pending), f"Run {tool} take again.")
+            if not once:
+                print(REARM.format(tool=tool))
+            return
+        if once:
+            print("No unclaimed messages.")
             return
         time.sleep(3)
 
@@ -186,6 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     dm_p = sub.add_parser("dm", help="write to the owner in the private chat")
     dm_p.add_argument("text", nargs="+")
     for name, summary in (("poll", "collect messages into the inbox"),
+                          ("take", "claim one batch without waiting"),
                           ("wait", "claim one batch and print it"),
                           ("status", "show chat, inbox and cursor"),
                           ("compact", "truncate the inbox once everything is claimed")):
@@ -198,6 +196,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         if args.command == "send":
             send(" ".join(args.text), args.grupo)
+        elif args.command == "take":
+            wait(once=True, records=True)
         elif args.command == "dm":
             dm(" ".join(args.text))
         else:

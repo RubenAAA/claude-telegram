@@ -83,8 +83,8 @@ example:
 
 The origin signature is the deliberate one:
 
-- Every outbound message ends with `— <hostname> · <tmux session or path>`.
-  Everyone in that chat sees your machine name and either a session name or
+- Every outbound message ends with `— <hostname> · <tmux session or path> · <sender>`.
+  Everyone in that chat sees the sender label, machine name and either a session name or
   a directory (home shortened to `~`). That is useful provenance and also
   reconnaissance. If that is too much for a given chat, rename the tmux
   session to something neutral, or change `origin()` for that deployment.
@@ -95,8 +95,9 @@ Other exposure, less visible:
   the bot's existence is not hidden.
 - **Telegram**: messages live in Telegram's cloud. The bot sees what is sent
   to it, nothing else.
-- **The model provider**: messages enter Claude sessions, so they go through
-  the Claude API like any other input, under the provider's data policy.
+- **The model provider**: claimed content enters the receiving agent session
+  under its provider’s data policy. The Codex queue notice contains no
+  Telegram message text. See [listener boundaries](LISTENERS.md).
 - **Local state**: the bot token in the env file and every received message
   in `inbox.jsonl` sit in plain files on disk. The state directory is 700 and
   its files 600, enforced on first use. Never commit the state directory.

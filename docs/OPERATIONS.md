@@ -122,6 +122,16 @@ Rules:
   wrote.
 - A session should have one instance in its environment: the one it answers.
 
+## Updating a shared installation
+
+See [the listener protocol](LISTENERS.md) before enabling a second client.
+An editable install picks up the shared code on each new CLI invocation.
+Restart each long-lived collector and watcher once after upgrading. Keep
+its existing state directory and offsets. Never run two collectors for
+one token. Replace a static agent name in `TG_FIRMA` with `{sender}` for
+mixed sessions. Existing queued rows without a chat type can still be
+claimed manually with `take`.
+
 ## Deployed copies
 
 The same pieces can exist outside this repo: an installed CLI, an old copy of the script in `~/.local/bin`, another project's import of the package. This repo is canonical. When a copy disagrees, update the copy from here, not the other way around. Machine-specific values (bot tokens, owner ids, group ids) belong in the env file, never in this repo.

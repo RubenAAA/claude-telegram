@@ -94,8 +94,8 @@ Ordered by value for this setup:
 
 ## Our distinctive bits
 
-- The **origin signature** convention: every message ends with machine and
-  session, attached by code. Closest analogue in the ecosystem is a
+- The **origin signature** convention: every message ends with machine,
+  session and sender, attached by code. Closest analogue in the ecosystem is a
   session-name prefix.
 - **One daemon, no MCP in the session**: the collector is the only Telegram
   reader, and sessions share its inbox with a claim cursor instead of each

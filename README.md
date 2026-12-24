@@ -1,6 +1,6 @@
 # claude-telegram
 
-Telegram bridge and origin signature for Claude Code agents. One home for the
+Telegram bridge and origin signature for Claude Code and Codex agents. One home for the
 code and the notes, so other projects import it instead of copying it.
 
 ## What is inside
@@ -8,15 +8,15 @@ code and the notes, so other projects import it instead of copying it.
 `claude_telegram/` is a Python package, standard library only:
 
 - `origin()` / `signed()` - the signature line every outbound message
-  carries: `— <host> · <tmux session or folder>`. The model never types it.
-- `Inbox` - the claim-once file queue that lets any number of Claude
+  carries: `— <host> · <tmux session or folder> · <sender>`. The model never types it.
+- `Inbox` - the claim-once file queue that lets any number of agent
   sessions listen to one Telegram group without answering the same message
   twice.
 - `TelegramAPI` - minimal Bot API client: send, long-poll, react.
 - `format_batch()` - queued messages turned into model-readable text with
   their trust labels (owner instruction or outside request), each
   explanation once per batch.
-- `tg-optimizer` CLI - `poll`, `wait`, `send`, `dm`, `status`.
+- `tg-optimizer` CLI - `poll`, `wait`, `take`, `send`, `dm`, `status`.
 
 ## How it runs
 
@@ -30,7 +30,7 @@ reader per token. Sessions share its inbox instead of each holding the bot.
                        |
                   inbox.jsonl
                        |
-   tg-optimizer wait  <- any number of Claude sessions
+   tg-optimizer wait  <- any number of agent sessions
                        |
         tg-optimizer send / dm  -->  Telegram
 ```
@@ -39,6 +39,17 @@ The owner writes in the group or in a DM with the bot; both land in the
 inbox. `wait` hands each message to exactly one waiting session, labelled
 with who sent it. Sessions answer with `send` (group) or `dm` (owner), and
 the signature is appended in code.
+
+## Listening from Claude Code and Codex
+
+Claude Code can run `tg-optimizer wait` in the background. On compatible
+Linux installations, an optional Codex watcher queues a fixed notice for
+an open thread. The thread runs `tg-optimizer take` to claim pending work
+without blocking. Both clients use the same lock and cursor for one bot.
+A different message can go to a different session.
+
+See [the listener protocol](docs/LISTENERS.md) for setup, isolation,
+explicit group pairing and a local verification checklist.
 
 ## Why not the MCP connector
 

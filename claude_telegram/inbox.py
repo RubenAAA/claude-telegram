@@ -72,7 +72,7 @@ class Inbox:
                 try:
                     row = json.loads(line)
                 except json.JSONDecodeError:
-                    print(f"inbox: skipping corrupt line: {line[:80]!r}", file=sys.stderr, flush=True)
+                    print("inbox: skipping corrupt line", file=sys.stderr, flush=True)
                     taken += 1
                     continue
                 if rows and ((limit and len(rows) >= limit) or (max_chars and chars + len(line) > max_chars)):
@@ -85,6 +85,22 @@ class Inbox:
             lock.seek(0)
             lock.truncate()
             lock.write(str(done + taken))
+            return rows
+
+    def unclaimed(self) -> list[dict]:
+        """Snapshot the pending rows without advancing the shared claim cursor."""
+        if not self.claimed_path.exists() or not self.inbox_path.exists():
+            return []
+        with self.claimed_path.open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            lock.seek(0)
+            done = int(lock.read().strip() or 0)
+            rows = []
+            for line in self.inbox_path.read_text().splitlines()[done:]:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
             return rows
 
     def pending(self) -> int:

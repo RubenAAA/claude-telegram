@@ -2,7 +2,7 @@
 
 Format, on its own line at the end::
 
-    — <hostname> · <tmux session, else the folder or script that sent it>
+    — <hostname> · <tmux session, else the folder or script that sent it> · <sender>
 
 The dash is U+2014 and the separator is U+00B7 surrounded by spaces.
 
@@ -32,6 +32,20 @@ def _tmux_session() -> str | None:
     return out or None
 
 
+def sender_label() -> str:
+    """Return a display label, never a credential or a source of authority."""
+    override = os.environ.get("TG_SENDER", "").strip().casefold()
+    if override in {"codex", "claude", "automation", "manual"}:
+        return override.title()
+    if os.environ.get("CLAUDECODE") == "1" or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+        return "Claude"
+    if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID"):
+        return "Codex"
+    if os.environ.get("INVOCATION_ID"):
+        return "Automation"
+    return "Manual"
+
+
 def origin(fallback: str | None = None) -> str:
     """The signature line, starting with a newline.
 
@@ -41,7 +55,7 @@ def origin(fallback: str | None = None) -> str:
     session = _tmux_session()
     if not session:
         session = (fallback or os.getcwd()).replace(str(Path.home()), "~", 1)
-    return f"\n— {socket.gethostname()} · {session}"
+    return f"\n— {socket.gethostname()} · {session} · {sender_label()}"
 
 
 def signed(text: str, fallback: str | None = None) -> str:
