@@ -124,6 +124,9 @@ class BridgeTest(unittest.TestCase):
     def test_sender_detection_and_override(self):
         for marker, expected in [({}, "Manual"), ({"INVOCATION_ID": "job"}, "Automation"),
                                  ({"CLAUDECODE": "1"}, "Claude"), ({"CODEX_THREAD_ID": "test"}, "Codex"),
+                                 ({"ANTIGRAVITY_CONVERSATION_ID": "test"}, "Agy"),
+                                 ({"ANTIGRAVITY_CONVERSATION_ID": "test", "CLAUDECODE": "1"}, "Agy"),
+                                 ({"TG_SENDER": "agy", "CLAUDECODE": "1"}, "Agy"),
                                  ({"TG_SENDER": "unknown"}, "Manual"),
                                  ({"TG_SENDER": "manual", "CLAUDECODE": "1"}, "Manual")]:
             with self.subTest(marker=marker), patch.dict(os.environ, marker, clear=True):

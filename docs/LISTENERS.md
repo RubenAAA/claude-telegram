@@ -27,6 +27,18 @@ Run `tg-optimizer wait` as a background task and re-arm it after each batch.
 Use the matching bot wrapper for all operations on a custom instance.
 The template in [examples](../examples/claude-telegram.md) covers replies.
 
+## Antigravity (`agy`)
+
+Works like Claude Code: `agy` runs `tg-optimizer wait` as a background
+command, and its exit wakes the open conversation. No watcher is needed.
+Tested with agy 1.6.6. Link the skill once per machine, then ask agy to
+listen to Telegram:
+
+```sh
+mkdir -p ~/.gemini/config/skills
+ln -s ~/claude-telegram/skills/telegram ~/.gemini/config/skills/telegram
+```
+
 ## Codex on Linux
 
 This optional adapter requires an open local Codex thread, a CLI with

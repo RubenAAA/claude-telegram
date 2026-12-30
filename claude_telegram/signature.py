@@ -35,8 +35,11 @@ def _tmux_session() -> str | None:
 def sender_label() -> str:
     """Return a display label, never a credential or a source of authority."""
     override = os.environ.get("TG_SENDER", "").strip().casefold()
-    if override in {"codex", "claude", "automation", "manual"}:
+    if override in {"agy", "codex", "claude", "automation", "manual"}:
         return override.title()
+    # First: agy started from a Claude session inherits CLAUDECODE as well.
+    if os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        return "Agy"
     if os.environ.get("CLAUDECODE") == "1" or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
         return "Claude"
     if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID"):

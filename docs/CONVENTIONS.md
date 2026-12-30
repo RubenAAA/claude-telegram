@@ -45,7 +45,8 @@ Every message sent by an agent tool ends with one extra line:
 
 | Process environment | Label |
 | --- | --- |
-| `TG_SENDER` set to one of the four labels, case insensitive | Explicit label |
+| `TG_SENDER` set to one of the five labels, case insensitive | Explicit label |
+| `ANTIGRAVITY_CONVERSATION_ID` | Agy |
 | `CLAUDECODE=1` or `CLAUDE_CODE_ENTRYPOINT` | Claude |
 | `CODEX_THREAD_ID` or `CODEX_SESSION_ID` | Codex |
 | `INVOCATION_ID` | Automation |

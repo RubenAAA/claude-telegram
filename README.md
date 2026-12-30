@@ -1,6 +1,6 @@
 # claude-telegram
 
-Telegram bridge and origin signature for Claude Code and Codex agents. One home for the
+Telegram bridge and origin signature for Claude Code, Codex and Antigravity agents. One home for the
 code and the notes, so other projects import it instead of copying it.
 
 ## What is inside
@@ -40,12 +40,12 @@ inbox. `wait` hands each message to exactly one waiting session, labelled
 with who sent it. Sessions answer with `send` (group) or `dm` (owner), and
 the signature is appended in code.
 
-## Listening from Claude Code and Codex
+## Listening from Claude Code, agy and Codex
 
-Claude Code can run `tg-optimizer wait` in the background. On compatible
+Claude Code and Antigravity (`agy`) can run `tg-optimizer wait` in the background. On compatible
 Linux installations, an optional Codex watcher queues a fixed notice for
 an open thread. The thread runs `tg-optimizer take` to claim pending work
-without blocking. Both clients use the same lock and cursor for one bot.
+without blocking. All clients use the same lock and cursor for one bot.
 A different message can go to a different session.
 
 See [the listener protocol](docs/LISTENERS.md) for setup, isolation,
